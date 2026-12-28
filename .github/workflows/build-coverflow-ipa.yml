@@ -2,15 +2,13 @@ name: Build Cover Flow unsigned IPA
 
 on:
   workflow_dispatch:
-  push:
-    branches: [coverflow-port]
 
 permissions:
   contents: read
 
 jobs:
   build-ipa:
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
