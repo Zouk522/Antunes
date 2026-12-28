@@ -1,0 +1,29 @@
+name: Runner probe
+on:
+  push:
+    branches: [runner-probe]
+jobs:
+  ubuntu:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ubuntu-ok
+  macos15:
+    runs-on: macos-15
+    steps:
+      - run: sw_vers
+  macos15intel:
+    runs-on: macos-15-intel
+    steps:
+      - run: sw_vers
+  macoslatest:
+    runs-on: macos-latest
+    steps:
+      - run: sw_vers
+  macos26:
+    runs-on: macos-26
+    steps:
+      - run: sw_vers
+  xcode27:
+    runs-on: xcode-27
+    steps:
+      - run: xcodebuild -version
