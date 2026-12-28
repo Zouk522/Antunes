@@ -154,6 +154,14 @@ struct DownloadedMusicView: View {
             Button("移除下载", role: .destructive) { removeSelection() }
             Button("取消", role: .cancel) {}
         } message: { Text("歌曲仍会保留在歌单中。") }
+        .phoneCoverFlow(
+            title: collection?.name ?? String(localized: "已下载"),
+            tracks: visible,
+            isLoading: !downloads.isReady && downloads.errorMessage == nil,
+            cover: nil,
+            source: .none,
+            context: nil
+        )
     }
 
     /// 「已下载」每行右侧：占用空间 · 下载档位（档位认不出时只显示空间）。

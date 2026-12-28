@@ -26,6 +26,7 @@ private struct IOSPlaybackWindow: View {
     @AppStorage("dualPlayerBar") private var dualBar = false
     @ObservedObject private var account = AccountStore.shared
     @ObservedObject private var qqAuth = QQMusicAuth.shared
+    @ObservedObject private var coverFlowCatalog = CoverFlowCatalogCenter.shared
     @ObservedObject private var settings = SettingsManager.shared
     @AppStorage("tabBarShowsLabels") private var showsTabBarLabels = false
     @ObservedObject private var toasts = ToastCenter.shared
@@ -656,6 +657,8 @@ private struct IOSPlaybackWindow: View {
                 }
                 return chromeHeight + (verticalTabBar ? 0 : bottomOffset) + Theme.Layout.FloatingChrome.extraPadding
             }()
+            let coverFlowPath = binding(for: activeTab).wrappedValue
+            let coverFlowPage = isLandscape ? coverFlowOverlayPage(for: coverFlowPath) : nil
 
             ZStack {
                 // 最底层永远是当前板块的底色：即使某一帧所有页面都被 opacity 置 0
@@ -675,6 +678,21 @@ private struct IOSPlaybackWindow: View {
                     page(.search, width: size.width) { tabStack(.search) { SearchView(query: "") } }
                 }
                 page(.library, width: size.width) { tabStack(.library) { IOSLibraryView(showLogin: $showLogin) } }
+                if let coverFlowPage {
+                    CoverFlowOverlay(
+                        page: coverFlowPage,
+                        previous: coverFlowPreviousPage(for: coverFlowPath),
+                        onBack: coverFlowPath.isEmpty ? nil : { popCoverFlowDestination() },
+                        openDestination: pushCoverFlowDestination,
+                        requiresLandscape: true,
+                        hidesSystemOverlays: true,
+                        animatesEntrySlide: true,
+                        topInset: 6,
+                        titleHorizontalInset: 80,
+                        bottomInset: clearance + 12
+                    )
+                    .zIndex(3)
+                }
             }
             // 顶栏靠这个判断要不要换成渐进模糊；这里只取几何方向，和底栏
             // 的 `horizontal`（还要求有正在播放的歌）解耦。
@@ -1291,6 +1309,35 @@ private struct IOSPlaybackWindow: View {
                 if activeTab != tab { $0 = false }
             }
             .zIndex(activeTab == tab ? 1 : 0)
+    }
+
+    /// The Cover Flow page a navigation path currently shows, if any.
+    private func coverFlowOverlayPage(for path: [Destination]) -> CoverFlowOverlay.Page? {
+        guard let page = CoverFlowOverlay.Page(path: path) else { return nil }
+        if page == .albums, !coverFlowCatalog.isShowingAlbums { return nil }
+        return page
+    }
+
+    /// The page the active Cover Flow row turns back to.
+    private func coverFlowPreviousPage(for path: [Destination]) -> CoverFlowOverlay.Page? {
+        guard path.count > 1 else { return nil }
+        return coverFlowOverlayPage(for: Array(path.dropLast()))
+    }
+
+    /// Pops one navigation entry under a Cover Flow turn.
+    private func popCoverFlowDestination() {
+        var path = binding(for: activeTab).wrappedValue
+        guard !path.isEmpty else { return }
+        path.removeLast()
+        binding(for: activeTab).wrappedValue = path
+    }
+
+    /// Pushes directly during the iPod flip; the overlay waits for the page to publish its songs.
+    private func pushCoverFlowDestination(_ destination: Destination) {
+        player.showNowPlaying = false
+        var path = binding(for: activeTab).wrappedValue
+        path.appendIfNotCurrent(destination)
+        binding(for: activeTab).wrappedValue = path
     }
 
     private func binding(for tab: IOSTab) -> Binding<[Destination]> {

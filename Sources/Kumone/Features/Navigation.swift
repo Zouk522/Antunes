@@ -372,6 +372,7 @@ struct DestinationsModifier: ViewModifier {
                     ConversationView(userID: userID, nickname: nickname, ownerID: ownerID)
                 }
             }
+            .environment(\.pushedDestination, destination)
             .playerContentInset()
             #if os(macOS)
             // The main window draws navigation beside the detail title

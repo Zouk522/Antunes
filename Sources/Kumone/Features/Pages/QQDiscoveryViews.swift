@@ -459,6 +459,14 @@ struct QQAlbumDetailView: View {
             detail = await qqAuth.fetchAlbumDetail(albumMid: album.mid)
             isLoading = false
         }
+        .phoneCoverFlow(
+            title: detail?.album.name ?? album.name,
+            tracks: detail?.songs ?? [],
+            isLoading: isLoading,
+            cover: album.coverURL.isEmpty ? nil : album.coverURL,
+            source: .none,
+            context: nil
+        )
     }
 
     @ViewBuilder

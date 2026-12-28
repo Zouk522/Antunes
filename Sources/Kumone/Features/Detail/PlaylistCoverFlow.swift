@@ -1,18 +1,61 @@
 import SwiftUI
+import QuartzCore
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 #if os(iOS) || os(macOS)
 
-/// 横屏歌单的 Cover Flow。
+/// What a Cover Flow card opens or plays.
+enum CoverFlowTarget: Hashable {
+    case album(Int, name: String)
+    case qqAlbum(mid: String, name: String)
+    case playlist(Int, name: String)
+    case qqPlaylist(id: String, name: String)
+    case track(Int)
+
+    func isCurrent(source: PlaySource, trackID: Int?) -> Bool {
+        guard let trackID else { return false }
+        switch (self, source) {
+        case (.track(let id), _): return id == trackID
+        case (.album(let id, _), .album(let current)): return id == current
+        case (.playlist(let id, _), .playlist(let current)): return id == current
+        default: return false
+        }
+    }
+}
+
+/// One cover in the row.
 ///
-/// 几何、姿态、反光、滑动手感照搬参考实现：中间那张正对观众，两侧依次转向并互相遮挡，
-/// 拖动时逐帧跟手，松手后临界阻尼弹簧收到整数张；封面下方是镜像反光，标题跟着
-/// 居中的那一张实时切换。它铺满整页，底栏与迷你播放器叠在上面不动。
-struct CoverFlowStripItem: Identifiable, Equatable {
+/// `CoverFlowStripItem` is kept as a compatibility alias for the existing
+/// playlist/album detail pages. New pages can pass a full `target` so the
+/// centred cover's play button can play an album or playlist without opening it.
+struct CoverFlowItem: Identifiable, Equatable {
     let id: String
     let coverURL: URL?
     let title: String
     let subtitle: String
+    var platform: MusicPlatform? = nil
+    var target: CoverFlowTarget
+    /// Navigation destination for cards that open another page (albums/playlists).
+    var destination: Destination? = nil
+
+    init(id: String, coverURL: URL?, title: String, subtitle: String,
+         platform: MusicPlatform? = nil, target: CoverFlowTarget? = nil,
+         destination: Destination? = nil) {
+        self.id = id
+        self.coverURL = coverURL
+        self.title = title
+        self.subtitle = subtitle
+        self.platform = platform
+        self.target = target ?? .track(Int(id) ?? 0)
+        self.destination = destination
+    }
 }
+
+typealias CoverFlowStripItem = CoverFlowItem
 
 /// Where each cover stands, in multiples of the cover's side.
 ///
@@ -32,13 +75,14 @@ struct CoverFlowGeometry: Equatable {
     /// Covers that can be seen on each side of the centered one.
     let reach: Int
 
+    /// The gap between a cover's reflection and its caption.
+    static let captionGap: CGFloat = 14
+
     private init(side: CGFloat, center: CGPoint, reach: Int) {
         self.side = side
         self.center = center
         self.reach = reach
     }
-
-    static let captionGap: CGFloat = 14
 
     init(size: CGSize, fitsSafariBars: Bool = false) {
         if fitsSafariBars {
@@ -52,7 +96,10 @@ struct CoverFlowGeometry: Equatable {
             let belowCover = max(captionHeight, 1 + side * Self.reflectionRatio)
             center = CGPoint(x: size.width / 2, y: (size.height - belowCover) / 2)
         } else {
-            side = max(60, min(size.height * 0.66, size.width * 0.46))
+            // Cap the centered cover on large Mac/iPad canvases so neighbouring
+            // covers, reflection and captions keep balanced proportions.
+            side = min(400, max(60, min(size.height * 0.66, size.width * 0.46)))
+            // The covers and their captions are balanced as one block.
             center = CGPoint(x: size.width / 2, y: max(side / 2 + 8, size.height * 0.46))
         }
         let slots = (size.width / 2 / side - Self.firstGap) / Self.step
@@ -72,11 +119,20 @@ struct CoverFlowGeometry: Equatable {
         return Double(min(0.6, min(1, distance) * 0.16 + max(0, distance - 1) * 0.05))
     }
 
+    /// How far a flip pushes the neighbours of the centered cover aside.
+    func spread(_ distance: CGFloat, flip: CGFloat) -> CGFloat {
+        min(1, max(-1, distance)) * abs(flip) * side * 0.7
+    }
+
     /// The turn about the cover's own center; the reflection below it follows.
-    func pose(_ distance: CGFloat) -> CATransform3D {
+    /// `flip` turns the centered cover further: ±1 is edge-on, ±2 its back.
+    func pose(_ distance: CGFloat, flip: CGFloat = 0) -> CATransform3D {
         let near = min(1, max(-1, distance))
-        let scale = 1 - abs(near) * (1 - Self.sideScale)
-        let angle = -Double(near) * Self.sideAngle
+        let centered = 1 - abs(near)
+        // Like the iPod's, the turning cover comes a little closer.
+        let lift = 1 + 0.12 * CGFloat(abs(sin(Double(flip) * Double.pi / 2))) * centered
+        let scale = (1 - abs(near) * (1 - Self.sideScale)) * lift
+        let angle = Double(flip * centered) * 90 - Double(near) * Self.sideAngle
         var turn = CATransform3DIdentity
         turn.m34 = -Self.perspective / side
         turn = CATransform3DRotate(turn, angle * .pi / 180, 0, 1, 0)
@@ -90,17 +146,17 @@ struct CoverFlowGeometry: Equatable {
         return CATransform3DConcat(CATransform3DConcat(toOrigin, pose(distance)), back)
     }
 
-    /// 整块（封面、反光、标题）一起下移，用于给顶部标题让位。
-    func shifted(y: CGFloat) -> CoverFlowGeometry {
-        guard y != 0 else { return self }
-        return CoverFlowGeometry(side: side, center: CGPoint(x: center.x, y: center.y + y), reach: reach)
-    }
-
     /// The covers worth drawing around `position`.
     func visible(around position: CGFloat, count: Int) -> Range<Int> {
         guard count > 0 else { return 0..<0 }
         let middle = min(count - 1, max(0, Int(position.rounded())))
         return max(0, middle - reach)..<min(count, middle + reach + 1)
+    }
+
+    /// 整块（封面、反光、标题）一起下移，用于给顶部标题让位。
+    func shifted(y: CGFloat) -> CoverFlowGeometry {
+        guard y != 0 else { return self }
+        return CoverFlowGeometry(side: side, center: CGPoint(x: center.x, y: center.y + y), reach: reach)
     }
 }
 
@@ -139,8 +195,10 @@ struct CoverFlowCaption: View {
     }
 }
 
-struct PlaylistCoverFlow: View {
-    let items: [CoverFlowStripItem]
+/// The iPod's row of covers. It draws on the floor color, black in dark mode
+/// and white in light mode, whatever the app's content appearance.
+struct CoverFlowView: View {
+    let items: [CoverFlowItem]
     /// The cover to start from.
     let initialID: String?
     /// Kept free below the row for floating controls.
@@ -152,13 +210,18 @@ struct PlaylistCoverFlow: View {
     /// 这样连点同一首也能重新触发（只比 id 的话第二次点击不会变）。
     var focusID: String?
     var focusNonce: Int = 0
+    /// The caption and the play control; hidden while one row turns into another.
+    var showsControls = true
     /// The centered cover. Told rather than bound, so passing covers redraws only this view.
     var onFocus: (String) -> Void = { _ in }
-    var onOpen: (CoverFlowStripItem) -> Void = { _ in }
+    /// Called by the play button when the centered card is not already playing.
+    var onPlay: ((CoverFlowItem) -> Void)? = nil
+    var onOpen: (CoverFlowItem) -> Void = { _ in }
 
     @State private var selection: String?
     @State private var selectedIndex = 0
     @GestureState private var isTouching = false
+    @State private var isVisible = false
     @State private var position: CGFloat = 0
     @State private var motion = CoverFlowMotion()
     @State private var dragOrigin: CGFloat?
@@ -166,6 +229,7 @@ struct PlaylistCoverFlow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
+    /// Black in dark mode, white in light.
     private var floor: CGFloat { CoverFlowReflection.floor(colorScheme) }
 
     var body: some View {
@@ -174,20 +238,31 @@ struct PlaylistCoverFlow: View {
             let geometry = CoverFlowGeometry(size: available, fitsSafariBars: fitsSafariBars)
                 .shifted(y: topInset)
             ZStack(alignment: .top) {
-                CoverFlowStage(position: position, items: items, geometry: geometry, motion: motion, floor: floor, onTap: tap)
-                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+                CoverFlowStage(position: position, showsControls: showsControls, items: items, geometry: geometry, motion: motion, floor: floor,
+                               onPlay: { index in if items.indices.contains(index) { (onPlay ?? onOpen)(items[index]) } },
+                               onTap: tap)
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
                 caption
                     .frame(maxWidth: max(0, proxy.size.width - 160))
                     .padding(.top, geometry.center.y + geometry.side / 2 + CoverFlowGeometry.captionGap)
+                    .opacity(showsControls ? 1 : 0)
                     .allowsHitTesting(false)
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
             .contentShape(Rectangle())
             .gesture(drag(geometry))
+            #if os(macOS)
+            .background(CoverFlowScrollWheel(onScroll: { scroll(by: $0 / geometry.dragStep) }, onEnd: { settle(velocity: 0) },
+                                              isEnabled: isVisible))
+            #endif
         }
         .background(Color(white: floor))
         .clipped()
-        .onAppear { place() }
+        .onAppear {
+            isVisible = true
+            place()
+        }
+        .onDisappear { isVisible = false }
         .onChange(of: isTouching) { touching in
             // A cancelled touch never reports its end.
             guard !touching, dragOrigin != nil else { return }
@@ -206,9 +281,35 @@ struct PlaylistCoverFlow: View {
         .accessibilityAdjustableAction { direction in
             move(to: motion.target.rounded() + (direction == .increment ? 1 : -1))
         }
+        #if os(macOS)
+        .focusable()
+        .focusEffectDisabled()
+        .onMoveCommand { direction in
+            switch direction {
+            case .left: move(to: motion.target.rounded() - 1)
+            case .right: move(to: motion.target.rounded() + 1)
+            default: break
+            }
+        }
+        .onKeyPress(.return) {
+            if let item = selected { onOpen(item) }
+            return .handled
+        }
+        .onKeyPress(.space) {
+            if let item = selected {
+                if item.target.isCurrent(source: PlayerService.shared.source, trackID: PlayerService.shared.currentTrack?.id) {
+                    PlayerService.shared.togglePlayPause()
+                } else {
+                    (onPlay ?? onOpen)(item)
+                }
+                return .handled
+            }
+            return .ignored
+        }
+        #endif
     }
 
-    private var selected: CoverFlowStripItem? { items.indices.contains(selectedIndex) ? items[selectedIndex] : items.first }
+    private var selected: CoverFlowItem? { items.indices.contains(selectedIndex) ? items[selectedIndex] : items.first }
 
     /// Follows the row frame by frame, coasting included, naming each cover as it passes
     /// the center rather than the one the coast will end on.
@@ -233,7 +334,6 @@ struct PlaylistCoverFlow: View {
 
     private func tap(_ index: Int) {
         guard items.indices.contains(index) else { return }
-        AppTouchFeedback.perform()
         if abs(motion.presented - CGFloat(index)) < 0.5 { onOpen(items[index]) } else { move(to: CGFloat(index)) }
     }
 
@@ -264,6 +364,8 @@ struct PlaylistCoverFlow: View {
         motion.tick(count: items.count)
         publish(target)
     }
+
+    private func scroll(by delta: CGFloat) { follow(motion.presented - delta) }
 
     /// Coasts to the cover the release speed reaches.
     private func settle(velocity: CGFloat) {
@@ -301,11 +403,14 @@ struct PlaylistCoverFlow: View {
     }
 }
 
+/// Existing callers use this name for the landscape playlist Cover Flow.
+typealias PlaylistCoverFlow = CoverFlowView
+
 /// The caption of whichever cover is centered this frame. Animatable like the row, so a
 /// coast that moves the row moves the caption through the same covers at the same time.
 private struct CoverFlowLiveCaption: View, Animatable {
     var position: CGFloat
-    let items: [CoverFlowStripItem]
+    let items: [CoverFlowItem]
 
     var animatableData: CGFloat {
         get { position }
@@ -321,12 +426,13 @@ private struct CoverFlowLiveCaption: View, Animatable {
 }
 
 /// What the row shows this frame; a new touch takes over from here.
-final class CoverFlowMotion {
+private final class CoverFlowMotion {
     var presented: CGFloat = 0
     var target: CGFloat = 0
     private var ticker = CoverFlowTicker()
     #if os(iOS)
     /// Made on first use; SwiftUI builds and drops many of these.
+    private lazy var feedback = UISelectionFeedbackGenerator()
     private var lastTick: CFTimeInterval = 0
     #endif
 
@@ -354,16 +460,16 @@ final class CoverFlowMotion {
         let now = CACurrentMediaTime()
         guard now - lastTick > 0.035 else { return }
         lastTick = now
-        DispatchQueue.main.async {
-            AppTouchFeedback.perform()
-            AppTouchFeedback.prepare()
+        DispatchQueue.main.async { [self] in
+            feedback.selectionChanged()
+            feedback.prepare()
         }
         #endif
     }
 
     @MainActor func prepareFeedback() {
         #if os(iOS)
-        AppTouchFeedback.prepare()
+        feedback.prepare()
         #endif
     }
 }
@@ -383,10 +489,12 @@ struct CoverFlowTicker {
 
 private struct CoverFlowStage: View, Animatable {
     var position: CGFloat
-    let items: [CoverFlowStripItem]
+    let showsControls: Bool
+    let items: [CoverFlowItem]
     let geometry: CoverFlowGeometry
     let motion: CoverFlowMotion
     let floor: CGFloat
+    let onPlay: (Int) -> Void
     let onTap: (Int) -> Void
 
     var animatableData: CGFloat {
@@ -411,6 +519,12 @@ private struct CoverFlowStage: View, Animatable {
                     .accessibilityLabel(Text(verbatim: "\(entry.item.title), \(entry.item.subtitle)"))
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { onTap(entry.index) }
+                    .overlay(alignment: .topTrailing) {
+                        if abs(distance) < 0.5 {
+                            CoverFlowPlayButton(item: entry.item, side: geometry.side) { onPlay(entry.index) }
+                                .opacity(showsControls ? Double(1 - abs(distance) * 2) : 0)
+                        }
+                    }
                     .projectionEffect(ProjectionTransform(geometry.transform(distance)))
                     .offset(x: geometry.center.x - geometry.side / 2 + geometry.x(distance),
                             y: geometry.center.y - geometry.side / 2)
@@ -420,24 +534,49 @@ private struct CoverFlowStage: View, Animatable {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var entries: [(index: Int, item: CoverFlowStripItem)] {
+    private var entries: [(index: Int, item: CoverFlowItem)] {
         geometry.visible(around: position, count: items.count).map { ($0, items[$0]) }
     }
 }
 
 /// A cover standing on a dark, polished floor. Only its transform changes while
-/// the row moves.
+/// the row moves. Loads its artwork once and reuses it for both face and reflection.
 private struct CoverFlowCover: View, Equatable {
-    let item: CoverFlowStripItem
+    let item: CoverFlowItem
     let side: CGFloat
     let floor: CGFloat
 
+    @State private var loadedImage: PlatformImage?
+    @State private var loadedURL: URL?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.item == rhs.item && lhs.side == rhs.side && lhs.floor == rhs.floor
+    }
+
+    private var displayedImage: PlatformImage? {
+        guard let url = item.coverURL else { return nil }
+        if loadedURL == url, let loadedImage { return loadedImage }
+        return ImageCache.shared.cachedImage(for: url)
+    }
+
     var body: some View {
+        let image = displayedImage
         VStack(spacing: 1) {
-            face
+            face(image: image)
+                .overlay(alignment: .topLeading) {
+                    if let platform = item.platform {
+                        Text(platform.shortBadge)
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(.black.opacity(0.55), in: Capsule())
+                            .padding(6)
+                    }
+                }
             Color(white: floor)
                 .frame(width: side, height: side * CoverFlowGeometry.reflectionRatio)
-                .overlay(alignment: .top) { face.scaleEffect(x: 1, y: -1) }
+                .overlay(alignment: .top) { face(image: image).scaleEffect(x: 1, y: -1) }
                 .overlay {
                     LinearGradient(stops: CoverFlowReflection.stops.map {
                                        .init(color: Color(white: floor).opacity($0.opacity), location: $0.location)
@@ -449,30 +588,110 @@ private struct CoverFlowCover: View, Equatable {
         }
         .frame(width: side)
         .background(Color(white: floor))
-    }
-
-    private var face: some View {
-        CoverFlowArtwork(url: item.coverURL, side: side, floor: floor)
-            .frame(width: side, height: side)
-            .clipped()
-    }
-}
-
-private struct CoverFlowArtwork: View {
-    let url: URL?
-    let side: CGFloat
-    let floor: CGFloat
-
-    var body: some View {
-        CachedAsyncImage(url: url, animated: false) {
-            ZStack {
-                Color(white: CoverFlowReflection.placeholder(floor: floor))
-                Image(systemName: "music.note")
-                    .font(.system(size: side * 0.2, weight: .medium))
-                    .foregroundStyle(Color(white: Double(1 - floor)).opacity(0.25))
+        .task(id: "\(item.id)|\(item.coverURL?.absoluteString ?? "")") {
+            guard let targetURL = item.coverURL else {
+                loadedImage = nil
+                loadedURL = nil
+                return
             }
+            if let hit = ImageCache.shared.cachedImage(for: targetURL) {
+                loadedImage = hit
+                loadedURL = targetURL
+                return
+            }
+            let fetched = await ImageCache.shared.image(for: targetURL) { preview in
+                guard !Task.isCancelled else { return }
+                loadedImage = preview
+                loadedURL = targetURL
+            }
+            guard !Task.isCancelled, let fetched else { return }
+            loadedImage = fetched
+            loadedURL = targetURL
         }
     }
+
+    @ViewBuilder
+    private func face(image: PlatformImage?) -> some View {
+        Group {
+            if let image {
+                Image(platformImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                ZStack {
+                    Color(white: CoverFlowReflection.placeholder(floor: floor))
+                    Image(systemName: "music.note")
+                        .font(.system(size: side * 0.2, weight: .medium))
+                        .foregroundStyle(Color(white: Double(1 - floor)).opacity(0.25))
+                }
+            }
+        }
+        .frame(width: side, height: side)
+        .clipped()
+    }
 }
+
+#if os(macOS)
+/// Scroll wheel and trackpad swipes over the row.
+private struct CoverFlowScrollWheel: NSViewRepresentable {
+    let onScroll: (CGFloat) -> Void
+    let onEnd: () -> Void
+    let isEnabled: Bool
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        view.onScroll = onScroll
+        view.onEnd = onEnd
+        view.isEnabled = isEnabled
+    }
+
+    final class Probe: NSView {
+        var onScroll: (CGFloat) -> Void = { _ in }
+        var onEnd: () -> Void = {}
+        var isEnabled = false
+        private var monitor: Any?
+        private var ending: DispatchWorkItem?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                guard let self, self.isEnabled, !self.isHiddenOrHasHiddenAncestor, event.window === self.window,
+                      self.bounds.contains(self.convert(event.locationInWindow, from: nil)) else { return event }
+                self.handle(event)
+                return nil
+            }
+        }
+
+        private func handle(_ event: NSEvent) {
+            let raw = abs(event.scrollingDeltaX) >= abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
+            let delta = event.hasPreciseScrollingDeltas ? raw : raw * 12
+            if delta != 0 { onScroll(delta) }
+            ending?.cancel()
+            // Trackpad gestures report explicit finger/momentum lifecycle phases:
+            // settle once momentum finishes (or immediately if released without momentum)
+            // instead of fighting an ongoing momentum coast.
+            if event.hasPreciseScrollingDeltas, (event.phase != [] || event.momentumPhase != []) {
+                if event.momentumPhase == .ended || event.momentumPhase == .cancelled {
+                    onEnd()
+                } else if event.phase == .ended || event.phase == .cancelled {
+                    let work = DispatchWorkItem { [weak self] in self?.onEnd() }
+                    ending = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
+                }
+                return
+            }
+            let work = DispatchWorkItem { [weak self] in self?.onEnd() }
+            ending = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+        }
+
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+    }
+}
+#endif
 
 #endif

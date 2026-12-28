@@ -70,6 +70,14 @@ struct RecentsView: View {
         } footer: {
             PlayerClearanceSpacer()
         }
+        .phoneCoverFlow(
+            title: String(localized: "最近播放"),
+            tracks: records.map(\.song),
+            isLoading: isLoading,
+            cover: nil,
+            source: .none,
+            context: .recents
+        )
         .navigationTitle("最近播放")
         .task(id: mode) {
             await load()
@@ -206,6 +214,14 @@ struct CloudView: View {
                 }
                 #endif
         }
+        .phoneCoverFlow(
+            title: String(localized: "音乐云盘"),
+            tracks: model.filteredTracks,
+            isLoading: model.isLoading,
+            cover: nil,
+            source: .cloud,
+            context: .cloud
+        )
         .task {
             if !model.isComplete {
                 await model.load()

@@ -5,6 +5,7 @@ import SwiftUI
 public struct KumoneApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @AppStorage(SettingsManager.Keys.menuBarPlayer) private var showMenuBarPlayer = false
+    @AppStorage("wideCoverFlowEnabled") private var wideCoverFlowEnabled = true
 
     @ObservedObject private var player = PlayerService.shared
     @ObservedObject private var account = AccountStore.shared
@@ -38,6 +39,13 @@ public struct KumoneApp: App {
         .commands {
             CommandGroup(before: .toolbar) {
                 SidebarCommandButton()
+            }
+
+            CommandGroup(after: .toolbar) {
+                Button(wideCoverFlowEnabled ? String(localized: "切换为一般样式") : String(localized: "切换为封面流")) {
+                    wideCoverFlowEnabled.toggle()
+                }
+                .keyboardShortcut("\\", modifiers: .command)
             }
 
             CommandMenu("播放") {

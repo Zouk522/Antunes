@@ -283,6 +283,15 @@ struct QQPlaylistDetailView: View {
             }
             #endif
         }
+        .phoneCoverFlow(
+            title: isLikedPlaylist ? String(localized: "我喜欢的音乐") : playlist.name,
+            tracks: orderedTracks,
+            isLoading: isLoading,
+            cover: effectiveCoverURL.isEmpty ? nil : effectiveCoverURL,
+            source: .none,
+            context: nil,
+            origin: queueOrigin
+        )
         .navigationTitle("")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

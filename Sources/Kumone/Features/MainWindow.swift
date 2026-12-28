@@ -10,6 +10,9 @@ struct MainWindow: View {
     @EnvironmentObject private var settings: SettingsManager
     @EnvironmentObject private var toasts: ToastCenter
     @ObservedObject private var qqAuth = QQMusicAuth.shared
+    @ObservedObject private var coverFlowCatalog = CoverFlowCatalogCenter.shared
+    /// 宽屏（iPad / Mac）是否用封面流浏览收藏专辑和歌曲页。
+    @AppStorage("wideCoverFlowEnabled") private var wideCoverFlowEnabled = true
 
     /// Whether the main window is on screen at all — the page is put away
     /// while it is not (miniaturised or hidden), see the overlay below.
@@ -363,6 +366,58 @@ struct MainWindow: View {
             #endif
             path = []
         }
+        .overlay {
+            if wideCoverFlowEnabled, let page = wideCoverFlowPage {
+                CoverFlowOverlay(
+                    page: page,
+                    previous: wideCoverFlowPreviousPage,
+                    onBack: path.isEmpty ? nil : { popCoverFlowDetail() },
+                    openDestination: pushCoverFlowDetail,
+                    requiresLandscape: false,
+                    hidesSystemOverlays: false,
+                    animatesEntrySlide: true,
+                    topInset: 18,
+                    titleHorizontalInset: 110,
+                    bottomInset: Theme.Layout.playerChromeClearance + 20
+                )
+            }
+        }
+    }
+
+    /// 宽屏 Cover Flow 当前展示的页面。
+    private var wideCoverFlowPage: CoverFlowOverlay.Page? {
+        if path.isEmpty, selection == .collections, coverFlowCatalog.isShowingAlbums {
+            return .albums
+        }
+        guard let page = CoverFlowOverlay.Page(path: path) else { return nil }
+        if page == .albums, !coverFlowCatalog.isShowingAlbums { return nil }
+        return page
+    }
+
+    /// 翻转返回时，下一行是哪一页。
+    private var wideCoverFlowPreviousPage: CoverFlowOverlay.Page? {
+        if path.count == 1, selection == .collections, coverFlowCatalog.isShowingAlbums {
+            return .albums
+        }
+        guard path.count > 1 else { return nil }
+        let previous = Array(path.dropLast())
+        guard let page = CoverFlowOverlay.Page(path: previous) else { return nil }
+        if page == .albums, !coverFlowCatalog.isShowingAlbums { return nil }
+        return page
+    }
+
+    private func popCoverFlowDetail() {
+        var next = path
+        guard !next.isEmpty else { return }
+        next.removeLast()
+        path = next
+    }
+
+    private func pushCoverFlowDetail(_ destination: Destination) {
+        player.showNowPlaying = false
+        var next = path
+        next.appendIfNotCurrent(destination)
+        path = next
     }
 
     private func openDestination(_ destination: Destination) {

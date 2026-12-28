@@ -472,6 +472,14 @@ struct AllPlatformLikedView: View {
                 totalCount: model.allTracks.count
             )
         }
+        .phoneCoverFlow(
+            title: String(localized: "全平台收藏"),
+            tracks: selectedTracks,
+            isLoading: model.isLoading,
+            cover: coverURL?.absoluteString,
+            source: .none,
+            context: nil
+        )
     }
 
     private var coverURL: URL? {

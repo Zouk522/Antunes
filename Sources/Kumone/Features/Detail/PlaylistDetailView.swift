@@ -255,6 +255,15 @@ struct PlaylistDetailView: View {
                         }
                     }
                 }
+                .phoneCoverFlow(
+                    title: model.detail?.name ?? String(localized: "歌单"),
+                    tracks: playable,
+                    isLoading: model.isLoading,
+                    cover: model.detail?.coverImgUrl,
+                    source: .playlist(playlistID),
+                    context: model.detail.map { .playlist(id: playlistID, name: $0.name) },
+                    origin: queueOrigin
+                )
         }
     }
 

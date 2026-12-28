@@ -50,6 +50,14 @@ struct DailySongsView: View {
             listContent
             #endif
         }
+        .phoneCoverFlow(
+            title: roaming ? String(localized: "私人漫游") : String(localized: "每日推荐"),
+            tracks: tracks,
+            isLoading: isLoading && errorMessage == nil,
+            cover: nil,
+            source: receipt == nil ? .none : .daily,
+            context: receipt
+        )
         .task { await load() }
         .refreshable { await load(force: true) }
         .onChange(of: dailyRefresh.refreshToken) { _ in

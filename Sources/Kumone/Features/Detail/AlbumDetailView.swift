@@ -103,6 +103,14 @@ struct AlbumDetailView: View {
                 }
             }
         }
+        .phoneCoverFlow(
+            title: album?.name ?? String(localized: "专辑"),
+            tracks: tracks,
+            isLoading: isLoading && errorMessage == nil,
+            cover: album?.picUrl,
+            source: .album(albumID),
+            context: album.map { .album(id: albumID, name: $0.name) }
+        )
     }
 
     private var onlineContent: some View {

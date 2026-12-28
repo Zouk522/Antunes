@@ -357,6 +357,15 @@ struct LocalPlaylistDetailView: View {
                       store.removeEntry(id: entry.id, from: playlistID)
                   }, secondaryButton: .cancel())
         }
+        .phoneCoverFlow(
+            title: playlist?.name ?? String(localized: "本地聚合歌单"),
+            tracks: playlist.map { snapshot(for: $0).tracks } ?? [],
+            isLoading: false,
+            cover: playlist?.coverURL?.absoluteString,
+            source: .playlist(0),
+            context: playlist.map { .playlist(id: 0, name: $0.name) },
+            origin: queueOrigin
+        )
     }
 
     @ViewBuilder

@@ -17,6 +17,7 @@ struct CollectionsView: View {
     @EnvironmentObject private var account: AccountStore
     @Environment(\.openDestination) private var openDestination
     @ObservedObject private var qqAuth = QQMusicAuth.shared
+    @ObservedObject private var coverFlow = CoverFlowCatalogCenter.shared
 
     private var isQQMode: Bool { !account.hasAuthCookie && qqAuth.isLoggedIn }
 
@@ -150,6 +151,7 @@ struct CollectionsView: View {
         }
         .navigationTitle("我的收藏")
         .task {
+            publishCoverFlow()
             if isQQMode {
                 let res = await qqAuth.fetchCollections()
                 qqAlbums = res.albums
@@ -158,6 +160,51 @@ struct CollectionsView: View {
                 await account.refreshSublists()
             }
             isLoading = false
+            publishCoverFlow()
+        }
+        .onAppear { publishCoverFlow() }
+        .onChange(of: tab) { _ in publishCoverFlow() }
+        .onChange(of: isLoading) { _ in
+            coverFlow.isLoading = isLoading
+            publishCoverFlow()
+        }
+        .onChange(of: account.likedAlbums) { _ in publishCoverFlow() }
+        .onChange(of: qqAlbums) { _ in publishCoverFlow() }
+    }
+
+    /// Supplies the album cards shown by the full-screen Cover Flow overlay.
+    @MainActor
+    private func publishCoverFlow() {
+        coverFlow.isShowingAlbums = tab == .albums
+        coverFlow.isLoading = isLoading
+        guard tab == .albums else {
+            coverFlow.albums = []
+            return
+        }
+        if isQQMode {
+            coverFlow.albums = qqAlbums.map { album in
+                CoverFlowItem(
+                    id: "qqalbum:\(album.id)",
+                    coverURL: album.coverURL.resizedImageURL(768),
+                    title: album.name,
+                    subtitle: album.artistName,
+                    platform: .qq,
+                    target: .qqAlbum(mid: album.mid, name: album.name),
+                    destination: .qqTrackAlbum(album)
+                )
+            }
+        } else {
+            coverFlow.albums = account.likedAlbums.map { album in
+                CoverFlowItem(
+                    id: "album:\(album.id)",
+                    coverURL: album.picUrl?.resizedImageURL(768),
+                    title: album.name,
+                    subtitle: album.artistName,
+                    platform: account.activePlatform,
+                    target: .album(album.id, name: album.name),
+                    destination: .album(album.id)
+                )
+            }
         }
     }
 }
