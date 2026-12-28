@@ -1,0 +1,42 @@
+name: Build Cover Flow unsigned IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode
+        run: xcodebuild -version
+
+      - name: Build unsigned iOS IPA
+        run: |
+          set -euo pipefail
+          DERIVED="$RUNNER_TEMP/ios-dd"
+          rm -rf "$DERIVED"
+          xcodebuild -workspace ios/Antunes.xcworkspace -scheme Antunes \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$DERIVED" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            MARKETING_VERSION=5.5 CURRENT_PROJECT_VERSION=73 \
+            build
+          APP="$DERIVED/Build/Products/Release-iphoneos/Antunes.app"
+          test -d "$APP"
+          mkdir -p "$RUNNER_TEMP/payload/Payload" dist
+          cp -R "$APP" "$RUNNER_TEMP/payload/Payload/"
+          (cd "$RUNNER_TEMP/payload" && zip -qry "$GITHUB_WORKSPACE/dist/Antunes-5.5-coverflow-unsigned.ipa" Payload)
+          ls -lh dist/
+          shasum -a 256 dist/Antunes-5.5-coverflow-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: antunes-coverflow-ipa
+          path: dist/Antunes-5.5-coverflow-unsigned.ipa
+          if-no-files-found: error
