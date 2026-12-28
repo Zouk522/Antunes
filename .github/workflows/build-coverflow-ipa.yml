@@ -2,6 +2,8 @@ name: Build Cover Flow unsigned IPA
 
 on:
   workflow_dispatch:
+  push:
+    branches: [coverflow-port]
 
 permissions:
   contents: read
